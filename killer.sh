@@ -25,6 +25,148 @@ PUB_IP_ADDR=`wget -qO- https://ipecho.net/plain ; echo`
 RED='\033[0;31m'
 NC='\033[0m'
 
+####Distribution and terminal detection##########################
+# Vulnerous must not assume GNOME. The desktop environment decides
+# which terminal emulator is available (gnome-terminal on GNOME,
+# konsole on KDE Plasma, xfce4-terminal on XFCE, and so on), and the
+# distribution decides which package manager installs prerequisites.
+# Detection order in detect_terminal():
+#   1. $TERMINAL, when set and executable (bare name or path)
+#   2. the terminal matching $DESKTOP_SESSION / $XDG_CURRENT_DESKTOP
+#   3. the first known terminal found on $PATH
+#   4. nothing, in which case launch_in_terminal() runs the command
+#      directly in the current terminal (headless or SSH sessions)
+
+# Print the first candidate from "$@" that is on $PATH, if any.
+__first_available_command(){
+	local candidate
+	for candidate in "$@"; do
+		if command -v "$candidate" >/dev/null 2>&1; then
+			printf '%s\n' "$candidate"
+			return 0
+		fi
+	done
+	return 1
+}
+
+# Echo the terminal emulator to use for opening child suites, or
+# nothing (exit 1) when no graphical terminal is available.
+detect_terminal(){
+	local detected=""
+	local desktop=""
+
+	# 1. Explicit user choice always wins.
+	if [[ -n "${TERMINAL:-}" ]] && command -v "$TERMINAL" >/dev/null 2>&1; then
+		printf '%s\n' "$TERMINAL"
+		return 0
+	fi
+
+	# 2. Prefer the terminal shipped with the current desktop.
+	desktop="${DESKTOP_SESSION:-} ${XDG_CURRENT_DESKTOP:-}"
+	desktop="${desktop,,}"
+	case "$desktop" in
+		*kde*|*plasma*)	detected=$(__first_available_command konsole) || true ;;
+		*xfce*)		detected=$(__first_available_command xfce4-terminal) || true ;;
+		*lxqt*)		detected=$(__first_available_command qterminal lxterminal) || true ;;
+		*lxde*)		detected=$(__first_available_command lxterminal) || true ;;
+		*mate*)		detected=$(__first_available_command mate-terminal gnome-terminal) || true ;;
+		*cinnamon*)	detected=$(__first_available_command gnome-terminal mate-terminal) || true ;;
+		*gnome*|*ubuntu*|*pantheon*)
+				detected=$(__first_available_command gnome-terminal) || true ;;
+	esac
+	if [[ -n "$detected" ]]; then
+		printf '%s\n' "$detected"
+		return 0
+	fi
+
+	# 3. Any known terminal, whatever the desktop. x-terminal-emulator
+	#    is the Debian alternatives entry for the preferred terminal.
+	__first_available_command gnome-terminal konsole xfce4-terminal \
+		mate-terminal lxterminal qterminal alacritty kitty wezterm \
+		xterm uxterm x-terminal-emulator xdg-terminal
+}
+
+# Run "$@" inside the detected terminal emulator, or directly in the
+# current terminal when no graphical terminal is available. Each
+# terminal has its own syntax for running a command, handled below.
+launch_in_terminal(){
+	local terminal=""
+	terminal=$(detect_terminal) || terminal=""
+
+	if [[ -z "$terminal" ]]; then
+		"$@"
+		return $?
+	fi
+
+	case "${terminal##*/}" in
+		gnome-terminal|alacritty|kitty)
+			# Modern syntax: command after a -- separator.
+			"$terminal" -- "$@" ;;
+		wezterm)
+			"$terminal" start -- "$@" ;;
+		xfce4-terminal|mate-terminal|lxterminal)
+			# These take the whole command as one -e string.
+			"$terminal" -e "$*" ;;
+		xdg-terminal)
+			# xdg-terminal takes the command as positional arguments.
+			"$terminal" "$@" ;;
+		*)
+			# konsole, qterminal, xterm, uxterm, x-terminal-emulator
+			# and any custom $TERMINAL follow the -e convention.
+			"$terminal" -e "$@" ;;
+	esac
+}
+
+# Echo the distribution ID from /etc/os-release, or "unknown".
+detect_distro(){
+	local distro="unknown"
+	if [[ -r /etc/os-release ]]; then
+		local id=""
+		id=$(sed -n 's/^ID=//p' /etc/os-release | head -n 1 | tr -d '"')
+		if [[ -n "$id" ]]; then
+			distro="$id"
+		fi
+	fi
+	printf '%s\n' "$distro"
+}
+
+# Echo the first known package manager on $PATH, if any.
+detect_package_manager(){
+	__first_available_command apt-get dnf yum pacman zypper apk
+}
+
+# Warn, with a command that matches the user's distribution, when a
+# prerequisite tool is missing. Non-fatal: the suites report their own
+# failures if a tool they need is not installed.
+check_prerequisites(){
+	local missing=""
+	local tool
+	for tool in nmap bc; do
+		# type -P searches $PATH only: command -v would match the
+		# nmap() function defined below and miss a missing binary.
+		if ! type -P "$tool" >/dev/null 2>&1; then
+			missing="$missing $tool"
+		fi
+	done
+	[[ -z "$missing" ]] && return 0
+
+	local pkg_manager=""
+	pkg_manager=$(detect_package_manager) || pkg_manager=""
+	local hint=""
+	case "$pkg_manager" in
+		apt-get)	hint="sudo apt-get install$missing" ;;
+		dnf)		hint="sudo dnf install$missing" ;;
+		yum)		hint="sudo yum install$missing" ;;
+		pacman)		hint="sudo pacman -S$missing" ;;
+		zypper)		hint="sudo zypper install$missing" ;;
+		apk)		hint="sudo apk add$missing" ;;
+		*)		hint="install$missing with your distribution package manager" ;;
+	esac
+	echo "$(tput setab 1)Warning: missing prerequisite(s):$missing $(tput sgr0)"
+	echo "Detected distribution: $(detect_distro)${pkg_manager:+ (package manager: $pkg_manager)}"
+	echo "To install them, run: $hint"
+}
+
 ################################progress bar###############################################################
 progress_bar()
 {
@@ -111,7 +253,7 @@ function __init__(){
 	#printf "\n# # # # # # # # # # # # # # Welcome to the Vulnerous # # # # # # # # # # # # # #\n"
 	logo
 	printf "\nWith Vulnerous you can perform easy analysis of network, calculate network details and statistics and create detailed reports.\nThe tool helps beginners to create modular VA reports and use several toolkits in an ethical hacker's arsenal.\n"
-
+	check_prerequisites
 
 }
 
@@ -127,7 +269,7 @@ function find_ip(){
 ### The Encryptor ©  is a software by Ankush Sharma ##
 ### Please read the license before its usage #######
 function Encryptor(){
-	`gnome-terminal -e "python3 $CURRENT_DIR/Source.py"`
+	launch_in_terminal python3 "$CURRENT_DIR/Source.py"
 
 }
 
@@ -141,10 +283,10 @@ function Vulnerous-web(){
 	if [[ -z "$URL"  ]]; then
 				#statements
 				echo "$(tput setab 1)Empty URL, analysing localhost now...$(tput sgr0)"
-				`gnome-terminal -e "python3 $CURRENT_DIR/Vulweb.py 127.0.0.1"`			
+				launch_in_terminal python3 "$CURRENT_DIR/Vulweb.py" 127.0.0.1
 			else
 				echo "$(tput setab 2)Analysing $URL now .....$(tput sgr0)"
-				`gnome-terminal -e "python3 $CURRENT_DIR/Vulweb.py $URL"`			
+				launch_in_terminal python3 "$CURRENT_DIR/Vulweb.py" "$URL"
 			fi
 	
 
@@ -222,6 +364,10 @@ while [[ 1 ]]; do
 	
 }
 
+# Only run the interactive menu when executed directly, so the
+# functions above can be sourced (and tested) by other scripts.
+if [[ "${BASH_SOURCE[0]}" == "${0}" ]]; then
+
 __init__
 
 while [[ 1 ]]; do
@@ -262,6 +408,8 @@ while [[ 1 ]]; do
 
 
 	done
+
+fi
 
 
 

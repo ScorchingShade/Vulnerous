@@ -35,16 +35,39 @@ A snippet of the script is shown below:
 PRIV_IP_ADDR=`hostname -I | awk '{print $1}'`
 ```
 ### Prerequisites
-- **N-Map** --> Easily download N-map using the official Link. [N-Map](https://nmap.org/download.html)<br />
-or using the commandline utility on debian systems
+- **N-Map** and **bc** (command line calculator). On startup Vulnerous
+  checks for both and prints the install command for your distribution
+  when one is missing. Install them manually with your package manager:
 ```terminal
-sudo apt-get install N-MAP
+# Debian / Ubuntu / Kali Linux
+sudo apt-get install nmap bc
+
+# Fedora / RHEL
+sudo dnf install nmap bc
+
+# Arch Linux
+sudo pacman -S nmap bc
+
+# openSUSE
+sudo zypper install nmap bc
+
+# Alpine Linux
+sudo apk add nmap bc
 ```
-- **Command Line Calculator** --> Download the 'bc' calculator using following commands.
+- **Linux OS** - any distribution is fine; Kali Linux is preferred but
+  not required.
+
+### Terminal emulators and desktop environments
+The Encryptor and Vulnerous-web suites open in a separate terminal
+window. Vulnerous detects the available terminal instead of assuming
+GNOME: it honours `$TERMINAL` first, then the terminal matching your
+desktop session (`gnome-terminal` on GNOME, `konsole` on KDE Plasma,
+`xfce4-terminal` on XFCE, and so on), then any known terminal on your
+`PATH`. When no graphical terminal is available (for example over SSH)
+the suite runs in the current terminal instead. To force a terminal:
 ```terminal
-sudo apt-get install bc
+TERMINAL=kitty ./killer.sh
 ```
-- **Linux OS** - Kali linux is preferred.
 
 ### Using Vulnerous
 - To start Vulnerous, clone the repository and install any prerequisite package.
